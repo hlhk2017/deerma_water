@@ -1,0 +1,427 @@
+class DeermaWaterCard extends HTMLElement {
+  setConfig(config) {
+    this.config = config;
+    if (!this.content) {
+      const card = document.createElement('ha-card');
+      card.header = this.config.title || '飞利浦水健康';
+      this.content = document.createElement('div');
+      this.content.style.padding = '16px';
+      card.appendChild(this.content);
+      this.appendChild(card);
+    }
+    this.updateCard();
+  }
+
+  async updateCard() {
+    if (!this.config || !this.hass) {
+      return;
+    }
+
+    const deviceId = this.config.device_id;
+    const entities = this.config.entities || {};
+    
+    // 获取实体状态
+    const getState = (entityId) => {
+      if (!entityId) return null;
+      const state = this.hass.states[entityId];
+      return state ? parseFloat(state.state) || 0 : 0;
+    };
+
+    const getStateStr = (entityId) => {
+      if (!entityId) return '未知';
+      const state = this.hass.states[entityId];
+      return state ? state.state : '未知';
+    };
+
+    // 获取实体属性
+    const getAttr = (entityId, attr) => {
+      if (!entityId) return null;
+      const state = this.hass.states[entityId];
+      return state && state.attributes ? state.attributes[attr] : null;
+    };
+
+    // 计算统计数据
+    const totalWater = getState(entities.total_water) || 0;
+    const tapWaterTds = getState(entities.tap_water_tds) || 0;
+    const purifiedTds = getState(entities.purified_tds) || 0;
+    const aqpFilterLife = getState(entities.aqp_filter_life) || 0;
+    const pc5in1FilterLife = getState(entities.pc5in1_filter_life) || 0;
+    
+    // 获取用水数据
+    const waterData = getAttr(entities.total_water, 'water_data') || {};
+    const dailyData = waterData.daily || [];
+    const weeklyData = waterData.weekly || [];
+    const monthlyData = waterData.monthly || [];
+    const totalData = waterData.total || {};
+
+    // 计算今日、本月、上月、本年用水
+    const today = new Date().toISOString().split('T')[0];
+    const todayData = dailyData.find(d => d.date === today) || { water: 0, tds: 0 };
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const thisMonthData = monthlyData.find(d => d.date === thisMonth) || { water: 0, tds: 0 };
+    const lastMonth = new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString().slice(0, 7);
+    const lastMonthData = monthlyData.find(d => d.date === lastMonth) || { water: 0, tds: 0 };
+    const thisYear = new Date().getFullYear().toString();
+    const thisYearData = monthlyData.filter(d => d.date.startsWith(thisYear))
+      .reduce((sum, d) => sum + (d.water || 0), 0);
+
+    // 计算费用（假设每升0.1元，可根据实际情况调整）
+    const pricePerLiter = this.config.price_per_liter || 0.1;
+    const todayCost = (todayData.water || 0) * pricePerLiter;
+    const thisMonthCost = (thisMonthData.water || 0) * pricePerLiter;
+    const lastMonthCost = (lastMonthData.water || 0) * pricePerLiter;
+    const thisYearCost = thisYearData * pricePerLiter;
+
+    // 构建HTML
+    this.content.innerHTML = `
+      <style>
+        .deerma-card {
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+        .deerma-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 20px;
+          padding-bottom: 15px;
+          border-bottom: 2px solid #e0e0e0;
+        }
+        .deerma-logo {
+          font-size: 18px;
+          font-weight: bold;
+          color: #1976d2;
+        }
+        .deerma-time {
+          font-size: 12px;
+          color: #666;
+        }
+        .deerma-balance {
+          text-align: center;
+          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+          color: white;
+          padding: 20px;
+          border-radius: 12px;
+          margin-bottom: 20px;
+        }
+        .deerma-balance-value {
+          font-size: 32px;
+          font-weight: bold;
+          margin: 10px 0;
+        }
+        .deerma-balance-label {
+          font-size: 14px;
+          opacity: 0.9;
+        }
+        .deerma-stats {
+          display: grid;
+          grid-template-columns: repeat(2, 1fr);
+          gap: 15px;
+          margin-bottom: 20px;
+        }
+        .deerma-stat-card {
+          background: #f5f5f5;
+          border-radius: 8px;
+          padding: 15px;
+          position: relative;
+          overflow: hidden;
+        }
+        .deerma-stat-label {
+          font-size: 12px;
+          color: #666;
+          margin-bottom: 8px;
+        }
+        .deerma-stat-value {
+          font-size: 20px;
+          font-weight: bold;
+          color: #333;
+          margin-bottom: 5px;
+        }
+        .deerma-stat-cost {
+          font-size: 14px;
+          color: #1976d2;
+        }
+        .deerma-progress {
+          height: 4px;
+          background: #e0e0e0;
+          border-radius: 2px;
+          margin-top: 10px;
+          overflow: hidden;
+        }
+        .deerma-progress-bar {
+          height: 100%;
+          background: linear-gradient(90deg, #4caf50 0%, #8bc34a 100%);
+          border-radius: 2px;
+          transition: width 0.3s ease;
+        }
+        .deerma-tds-section {
+          display: grid;
+          grid-template-columns: repeat(2, 1fr);
+          gap: 15px;
+          margin-bottom: 20px;
+        }
+        .deerma-tds-card {
+          background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+          color: white;
+          border-radius: 8px;
+          padding: 15px;
+          text-align: center;
+        }
+        .deerma-tds-label {
+          font-size: 12px;
+          opacity: 0.9;
+          margin-bottom: 8px;
+        }
+        .deerma-tds-value {
+          font-size: 28px;
+          font-weight: bold;
+        }
+        .deerma-filter-section {
+          display: grid;
+          grid-template-columns: repeat(2, 1fr);
+          gap: 15px;
+          margin-bottom: 20px;
+        }
+        .deerma-filter-card {
+          background: #fff;
+          border: 2px solid #e0e0e0;
+          border-radius: 8px;
+          padding: 15px;
+        }
+        .deerma-filter-label {
+          font-size: 12px;
+          color: #666;
+          margin-bottom: 8px;
+        }
+        .deerma-filter-value {
+          font-size: 24px;
+          font-weight: bold;
+          color: #4caf50;
+        }
+        .deerma-filter-progress {
+          height: 8px;
+          background: #e0e0e0;
+          border-radius: 4px;
+          margin-top: 10px;
+          overflow: hidden;
+        }
+        .deerma-filter-progress-bar {
+          height: 100%;
+          background: linear-gradient(90deg, #4caf50 0%, #ff9800 50%, #f44336 100%);
+          border-radius: 4px;
+          transition: width 0.3s ease;
+        }
+        .deerma-calendar {
+          background: #fff;
+          border-radius: 8px;
+          padding: 15px;
+          margin-top: 20px;
+        }
+        .deerma-calendar-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 15px;
+        }
+        .deerma-calendar-nav {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+        .deerma-calendar-nav button {
+          background: #1976d2;
+          color: white;
+          border: none;
+          border-radius: 4px;
+          padding: 5px 10px;
+          cursor: pointer;
+        }
+        .deerma-calendar-grid {
+          display: grid;
+          grid-template-columns: repeat(7, 1fr);
+          gap: 5px;
+        }
+        .deerma-calendar-day {
+          aspect-ratio: 1;
+          border: 1px solid #e0e0e0;
+          border-radius: 4px;
+          padding: 5px;
+          text-align: center;
+          font-size: 11px;
+          position: relative;
+        }
+        .deerma-calendar-day-number {
+          font-weight: bold;
+          margin-bottom: 2px;
+        }
+        .deerma-calendar-day-water {
+          color: #1976d2;
+          font-size: 10px;
+        }
+        .deerma-calendar-day-cost {
+          color: #666;
+          font-size: 9px;
+        }
+        .deerma-calendar-day-header {
+          text-align: center;
+          font-weight: bold;
+          padding: 5px;
+          font-size: 12px;
+        }
+      </style>
+      <div class="deerma-card">
+        <div class="deerma-header">
+          <div class="deerma-logo">飞利浦水健康</div>
+          <div class="deerma-time">
+            <div>${new Date().toLocaleString('zh-CN')}</div>
+            <div>数据日期: ${today}</div>
+          </div>
+        </div>
+        
+        <div class="deerma-balance">
+          <div class="deerma-balance-value">${totalWater.toFixed(2)} 升</div>
+          <div class="deerma-balance-label">累计总用水量</div>
+          <div style="margin-top: 10px; font-size: 14px;">
+            预估剩余: ${Math.max(0, Math.floor((aqpFilterLife + pc5in1FilterLife) / 2 / 10))} 天
+          </div>
+        </div>
+
+        <div class="deerma-stats">
+          <div class="deerma-stat-card">
+            <div class="deerma-stat-label">今日用水</div>
+            <div class="deerma-stat-value">${todayData.water.toFixed(2)} 升</div>
+            <div class="deerma-stat-cost">¥ ${todayCost.toFixed(2)}</div>
+            <div class="deerma-progress">
+              <div class="deerma-progress-bar" style="width: ${Math.min(100, (todayData.water / 20) * 100)}%"></div>
+            </div>
+          </div>
+          
+          <div class="deerma-stat-card">
+            <div class="deerma-stat-label">本月用水</div>
+            <div class="deerma-stat-value">${thisMonthData.water.toFixed(2)} 升</div>
+            <div class="deerma-stat-cost">¥ ${thisMonthCost.toFixed(2)}</div>
+            <div class="deerma-progress">
+              <div class="deerma-progress-bar" style="width: ${Math.min(100, (thisMonthData.water / 500) * 100)}%"></div>
+            </div>
+          </div>
+          
+          <div class="deerma-stat-card">
+            <div class="deerma-stat-label">上月用水</div>
+            <div class="deerma-stat-value">${lastMonthData.water.toFixed(2)} 升</div>
+            <div class="deerma-stat-cost">¥ ${lastMonthCost.toFixed(2)}</div>
+            <div class="deerma-progress">
+              <div class="deerma-progress-bar" style="width: ${Math.min(100, (lastMonthData.water / 500) * 100)}%"></div>
+            </div>
+          </div>
+          
+          <div class="deerma-stat-card">
+            <div class="deerma-stat-label">本年用水</div>
+            <div class="deerma-stat-value">${thisYearData.toFixed(2)} 升</div>
+            <div class="deerma-stat-cost">¥ ${thisYearCost.toFixed(2)}</div>
+            <div class="deerma-progress">
+              <div class="deerma-progress-bar" style="width: ${Math.min(100, (thisYearData / 6000) * 100)}%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="deerma-tds-section">
+          <div class="deerma-tds-card">
+            <div class="deerma-tds-label">自来水TDS</div>
+            <div class="deerma-tds-value">${tapWaterTds.toFixed(1)} ppm</div>
+          </div>
+          <div class="deerma-tds-card">
+            <div class="deerma-tds-label">净水TDS</div>
+            <div class="deerma-tds-value">${purifiedTds.toFixed(1)} ppm</div>
+          </div>
+        </div>
+
+        <div class="deerma-filter-section">
+          <div class="deerma-filter-card">
+            <div class="deerma-filter-label">AQP滤芯寿命</div>
+            <div class="deerma-filter-value">${aqpFilterLife.toFixed(0)}%</div>
+            <div class="deerma-filter-progress">
+              <div class="deerma-filter-progress-bar" style="width: ${aqpFilterLife}%"></div>
+            </div>
+          </div>
+          <div class="deerma-filter-card">
+            <div class="deerma-filter-label">PC5IN1滤芯寿命</div>
+            <div class="deerma-filter-value">${pc5in1FilterLife.toFixed(0)}%</div>
+            <div class="deerma-filter-progress">
+              <div class="deerma-filter-progress-bar" style="width: ${pc5in1FilterLife}%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="deerma-calendar">
+          <div class="deerma-calendar-header">
+            <div class="deerma-calendar-nav">
+              <button onclick="this.dispatchEvent(new CustomEvent('prev-month'))">‹</button>
+              <span>${new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' })}</span>
+              <button onclick="this.dispatchEvent(new CustomEvent('next-month'))">›</button>
+            </div>
+          </div>
+          <div class="deerma-calendar-grid">
+            ${['一', '二', '三', '四', '五', '六', '日'].map(day => 
+              `<div class="deerma-calendar-day-header">${day}</div>`
+            ).join('')}
+            ${this.generateCalendarDays(dailyData)}
+          </div>
+          <div style="margin-top: 15px; text-align: center; font-size: 14px;">
+            <div>月水量: ${thisMonthData.water.toFixed(2)} 升</div>
+            <div>月费用: ¥ ${thisMonthCost.toFixed(2)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  generateCalendarDays(dailyData) {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const lastDay = new Date(year, month + 1, 0);
+    const daysInMonth = lastDay.getDate();
+    const startingDayOfWeek = (firstDay.getDay() + 6) % 7; // 周一为0
+
+    let html = '';
+    
+    // 填充月初空白
+    for (let i = 0; i < startingDayOfWeek; i++) {
+      html += '<div class="deerma-calendar-day"></div>';
+    }
+
+    // 生成日期
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dayData = dailyData.find(d => d.date === dateStr) || { water: 0, tds: 0 };
+      const cost = (dayData.water || 0) * (this.config.price_per_liter || 0.1);
+      
+      html += `
+        <div class="deerma-calendar-day">
+          <div class="deerma-calendar-day-number">${day}</div>
+          ${dayData.water > 0 ? `
+            <div class="deerma-calendar-day-water">${dayData.water.toFixed(1)}升</div>
+            <div class="deerma-calendar-day-cost">¥${cost.toFixed(2)}</div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    return html;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this.updateCard();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  getCardSize() {
+    return 6;
+  }
+}
+
+customElements.define('deerma-water-card', DeermaWaterCard);

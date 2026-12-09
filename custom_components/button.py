@@ -1,4 +1,4 @@
-"""Button entities for Deerma Water Purifier."""
+"""Button entities for Deerma Water Purifier / Water Dispenser."""
 from __future__ import annotations
 
 import logging
@@ -17,18 +17,21 @@ from .coordinator import DeermaWaterCoordinator
 _LOGGER = logging.getLogger(__name__)
 
 
+def _localized(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("zh-CN") or value.get("en") or next(iter(value.values()), ""))
+    return str(value)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up Deerma Water Purifier button entities."""
+    """Set up Deerma Water button entities."""
     coordinator: DeermaWaterCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    entities = [
-        DeermaQuick55Button(coordinator, entry),
-    ]
-
+    entities = [DeermaQuick55Button(coordinator, entry)]
     async_add_entities(entities)
 
 
@@ -44,12 +47,7 @@ class DeermaBaseButton(CoordinatorEntity, ButtonEntity):
         super().__init__(coordinator)
         self.coordinator = coordinator
         self._entry = entry
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.device_id or "unknown")},
-            name=coordinator.device_name or "飞利浦水健康",
-            manufacturer="Deerma",
-            model="Water Purifier",
-        )
+        self._attr_device_info = DeviceInfo(**coordinator.device_info)
 
 
 class DeermaQuick55Button(DeermaBaseButton):
@@ -67,12 +65,23 @@ class DeermaQuick55Button(DeermaBaseButton):
         """Initialize the quick 55°C button."""
         super().__init__(coordinator, entry)
         self._attr_unique_id = f"{coordinator.device_id}_quick_55"
+        self._temp_code = self._find_55_code(coordinator)
+
+    @staticmethod
+    def _find_55_code(coordinator: DeermaWaterCoordinator) -> str:
+        """Resolve the SetTemp code for 55°C from this model's value mapping."""
+        attr = coordinator.get_show_attribute("SetTemp")
+        for code, value in (attr.get("valueMapping") or {}).items():
+            label = _localized(value)
+            if "55" in label:
+                return str(code)
+        # Old purifier mapping used "6" for 55°C
+        return "6"
 
     async def async_press(self) -> None:
         """Handle the button press."""
-        # 55度对应代码 "6" (根据 valueMapping: "6": "55℃")
-        success = await self.coordinator.async_set_temperature("6")
+        success = await self.coordinator.async_set_temperature(self._temp_code)
         if success:
-            _LOGGER.info("已通过按钮设置水温为55度")
+            _LOGGER.info("已通过按钮设置水温为55度 (code=%s)", self._temp_code)
         else:
             _LOGGER.error("通过按钮设置55度水温失败")

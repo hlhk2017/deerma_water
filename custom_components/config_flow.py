@@ -7,12 +7,14 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .api_client import DeermaAPIClient
+from .card_config import generate_card_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +37,29 @@ STEP_CAPTCHA_SCHEMA = vol.Schema(
         vol.Required("captcha"): str,
     }
 )
+
+
+def _device_options(devices: list[dict[str, Any]]) -> dict[str, str]:
+    """Return {label: device_id} for the device picker."""
+    options: dict[str, str] = {}
+    for item in devices:
+        device = item.get("device", {}) or {}
+        product = item.get("product", {}) or {}
+        device_id = device.get("id") or item.get("device_id") or item.get("id")
+        if not device_id:
+            continue
+        label = " · ".join(
+            str(part)
+            for part in (
+                item.get("deviceNickname") or device.get("name"),
+                product.get("seriesName"),
+                product.get("modelName"),
+                product.get("categoryName"),
+            )
+            if part
+        )
+        options[label or str(device_id)] = str(device_id)
+    return options
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
@@ -97,6 +122,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Initialize config flow."""
         self.login_type = None
         self.phone = None
+        self._info: dict[str, Any] | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> OptionsFlowHandler:
+        """Get the options flow for this handler."""
+        return OptionsFlowHandler(config_entry)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -138,22 +172,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
-            await self.async_set_unique_id(user_input["phone"])
-            self._abort_if_unique_id_configured()
-
-            return self.async_create_entry(
-                title=info["title"],
-                data={
-                    "phone": user_input["phone"],
-                    "password": user_input["password"],
-                    "login_type": "password",
-                    "access_token": info.get("access_token"),
-                    "refresh_token": info.get("refresh_token"),
-                    "user_id": info.get("user_id"),
-                    "device_id": info.get("device_id"),
-                    "devices": info.get("devices", []),
-                },
-            )
+            self._info = {
+                **info,
+                "phone": user_input["phone"],
+                "password": user_input["password"],
+                "login_type": "password",
+            }
+            return await self.async_step_device()
 
         return self.async_show_form(
             step_id="password", data_schema=STEP_PASSWORD_SCHEMA, errors=errors
@@ -228,21 +253,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
-            await self.async_set_unique_id(user_input["phone"])
-            self._abort_if_unique_id_configured()
-
-            return self.async_create_entry(
-                title=info["title"],
-                data={
-                    "phone": user_input["phone"],
-                    "login_type": "captcha",
-                    "access_token": info.get("access_token"),
-                    "refresh_token": info.get("refresh_token"),
-                    "user_id": info.get("user_id"),
-                    "device_id": info.get("device_id"),
-                    "devices": info.get("devices", []),
-                },
-            )
+            self._info = {
+                **info,
+                "phone": user_input["phone"],
+                "login_type": "captcha",
+            }
+            return await self.async_step_device()
 
         return self.async_show_form(
             step_id="captcha",
@@ -252,9 +268,121 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+    async def async_step_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Pick which bound device this entry controls."""
+        info = self._info or {}
+        options = _device_options(info.get("devices", []))
+        if not options:
+            return self.async_abort(reason="no_devices")
+
+        if user_input is None:
+            first = next(iter(options))
+            return self.async_show_form(
+                step_id="device",
+                data_schema=vol.Schema(
+                    {vol.Required("device", default=first): vol.In(list(options))}
+                ),
+            )
+
+        device_id = options[user_input["device"]]
+        device = next(
+            (
+                item
+                for item in info.get("devices", [])
+                if str(
+                    item.get("device", {}).get("id")
+                    or item.get("device_id")
+                    or item.get("id")
+                )
+                == str(device_id)
+            ),
+            {},
+        )
+        label = user_input["device"]
+        await self.async_set_unique_id(f"{info.get('phone')}_{device_id}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=f"{label} ({info.get('phone')})",
+            data={
+                "phone": info.get("phone"),
+                "password": info.get("password"),
+                "login_type": info.get("login_type", "password"),
+                "access_token": info.get("access_token"),
+                "refresh_token": info.get("refresh_token"),
+                "user_id": info.get("user_id"),
+                "device_id": device_id,
+                "devices": info.get("devices", []),
+            },
+        )
+
+
 class CannotConnect(HomeAssistantError):
     """Error to indicate we cannot connect."""
 
 
 class InvalidAuth(HomeAssistantError):
     """Error to indicate there is invalid auth."""
+
+
+class OptionsFlowHandler(config_entries.OptionsFlow):
+    """Handle options flow for Deerma Water Purifier."""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        """Initialize options flow."""
+        self.config_entry = config_entry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data={})
+
+        # Get entity IDs for display
+        entity_registry = er.async_get(self.hass)
+        entity_ids = {}
+        for entity_id, entity_entry in entity_registry.entities.items():
+            if entity_entry.config_entry_id == self.config_entry.entry_id:
+                entity_unique_id = entity_entry.unique_id
+                if "total_water" in entity_unique_id:
+                    entity_ids["total_water"] = entity_id
+                elif "tap_water_tds" in entity_unique_id:
+                    entity_ids["tap_water_tds"] = entity_id
+                elif "purified_tds" in entity_unique_id:
+                    entity_ids["purified_tds"] = entity_id
+                elif "aqp_filter_life" in entity_unique_id:
+                    entity_ids["aqp_filter_life"] = entity_id
+                elif "pc5in1_filter_life" in entity_unique_id:
+                    entity_ids["pc5in1_filter_life"] = entity_id
+
+        # Create YAML example
+        device_id = self.config_entry.data.get("device_id", "YOUR_DEVICE_ID")
+        yaml_example = f"""type: custom:deerma-water-card
+title: 飞利浦水健康
+device_id: {device_id}
+price_per_liter: 0.1
+entities:
+  total_water: {entity_ids.get('total_water', 'sensor.YOUR_DEVICE_ID_total_water')}
+  tap_water_tds: {entity_ids.get('tap_water_tds', 'sensor.YOUR_DEVICE_ID_tap_water_tds')}
+  purified_tds: {entity_ids.get('purified_tds', 'sensor.YOUR_DEVICE_ID_purified_tds')}
+  aqp_filter_life: {entity_ids.get('aqp_filter_life', 'sensor.YOUR_DEVICE_ID_aqp_filter_life')}
+  pc5in1_filter_life: {entity_ids.get('pc5in1_filter_life', 'sensor.YOUR_DEVICE_ID_pc5in1_filter_life')}"""
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "yaml_config": yaml_example,
+                "device_id": device_id,
+            },
+        )
+
+
+@callback
+def async_get_options_flow(
+    config_entry: config_entries.ConfigEntry,
+) -> OptionsFlowHandler:
+    """Get the options flow for this handler."""
+    return OptionsFlowHandler(config_entry)

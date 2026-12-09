@@ -1,0 +1,64 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "配置Deerma净水器",
+        "description": "请选择登录方式",
+        "data": {
+          "login_type": "登录方式"
+        },
+        "data_description": {
+          "login_type": "选择使用密码登录或验证码登录"
+        }
+      },
+      "password": {
+        "title": "密码登录",
+        "description": "请输入您的手机号和密码",
+        "data": {
+          "phone": "手机号",
+          "password": "密码"
+        }
+      },
+      "captcha_phone": {
+        "title": "验证码登录 - 输入手机号",
+        "description": "请输入您的手机号，我们将发送验证码",
+        "data": {
+          "phone": "手机号"
+        }
+      },
+      "captcha": {
+        "title": "验证码登录",
+        "description": "验证码已发送到 {phone}，请输入验证码",
+        "data": {
+          "phone": "手机号",
+          "captcha": "验证码"
+        }
+      },
+      "device": {
+        "title": "选择设备",
+        "description": "选择这个集成实例要控制的设备（每个设备单独添加）",
+        "data": {
+          "device": "设备"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接到服务器",
+      "invalid_auth": "认证失败，请检查手机号和密码/验证码",
+      "unknown": "发生未知错误",
+      "captcha_request_failed": "请求验证码失败，请重试"
+    },
+    "abort": {
+      "already_configured": "该设备已配置",
+      "no_devices": "账号下没有可用设备"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "卡片配置",
+        "description": "以下是在 Lovelace 仪表盘中使用的卡片配置。\n\n**YAML 配置：**\n\n```yaml\n{yaml_config}\n```\n\n**说明：**\n- 将上述配置复制到您的 Lovelace 仪表盘配置中\n- `price_per_liter` 可以根据实际情况调整（默认 0.1 元/升）\n- 如果使用 UI 模式，可以直接在仪表盘编辑器中添加卡片，然后选择 `custom:deerma-water-card` 类型"
+      }
+    }
+  }
+}

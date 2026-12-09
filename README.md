@@ -246,3 +246,20 @@ MIT License
 ## 致谢
 
 感谢所有为这个项目做出贡献的开发者！
+
+## 更新记录
+
+> v1.2.0（2026-12-10）新增开关控制
+> - 新增 `switch` 平台：冰水功能（`RefrigerationMode`）、童锁键（`LockKeySet`）、蜂鸣声（`TouchBuzzerSet`）、冰块功能（`IceRefrigeratMode`）。
+> - 冰块/冰水模式与官方 App 行为一致：只支持云端开启；关闭需在机器面板操作（下发 0 设备不执行），HA 中会明确报错而不是假装成功。
+> - 童锁/蜂鸣支持双向切换，状态来自设备 shadow 实时回传。
+
+> v1.1.0（2026-12-09）兼容性更新
+> - 支持多型号：按 `product.category` 自动区分 `WaterPurifier`（厨下净水器）与 `WaterDispenser`（台面净饮机，如 ADD8605 / Frappuccino Pro），水情接口按真实 `product_type` 请求。
+> - 设备实体信息不再写死为 "Deerma / Water Purifier"，改为读取云端返回的系列名、型号与品类。
+> - 修复合规：温度设置改为直接下发原始代码（新机型 199-205，旧机型 0-10），不再被 0-10 映射吞掉。
+> - 修正 `PC5in1FilterLife` 等 shadow 字段大小写，新增“设备状态”“故障码”传感器。
+> - MQTT 增加 PINGREQ 心跳（45 秒），解决 AWS IoT 90 秒无心跳强制断开、实体频繁掉线的问题。
+> - 失效的 `/api/app/device/status` 改为设备详情接口，不再每 30 秒刷警告。
+> - 配置流程新增“选择设备”步骤，同一账号可按设备分别添加（每台设备一个条目）。
+> - 新增 `brand/icon.png`、`brand/logo.png`（取自飞利浦 App 图标）。

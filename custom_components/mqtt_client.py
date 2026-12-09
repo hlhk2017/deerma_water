@@ -36,6 +36,7 @@ class DeermaMQTTClient:
         self.connected = False
         self._connect_lock = asyncio.Lock()
         self._listen_task: Optional[asyncio.Task] = None
+        self._ping_task: Optional[asyncio.Task] = None
         self._listening = False
         self._session = async_get_clientsession(hass)
         
@@ -245,6 +246,8 @@ class DeermaMQTTClient:
                     _LOGGER.error("MQTT 连接失败，CONNACK 代码: 0x%02X", connack_code)
         elif packet_type == 0x09:  # SUBACK
             _LOGGER.debug("MQTT 订阅成功")
+        elif packet_type == 0x0D:  # PINGRESP
+            _LOGGER.debug("收到 MQTT PINGRESP")
         elif packet_type == 0x03:  # PUBLISH
             topic, payload_bytes = self._parse_mqtt_publish_packet(packet)
             if topic and payload_bytes:
@@ -380,9 +383,14 @@ class DeermaMQTTClient:
                         pass
                 
                 self._listen_task = self.hass.async_create_task(self._listen_messages())
-                
-                # 请求当前设备状态
-                await self._request_device_state()
+
+                # AWS IoT closes the connection after 1.5 x keepalive without a
+                # PINGREQ; the old code never pinged and got dropped every 90s.
+                self._start_keepalive()
+
+                # 请求当前设备状态。SUBACK 往往晚于订阅包到达，过早 publish
+                # 会被 broker 丢弃，导致实体长时间没有数据，这里延迟并重试。
+                self.hass.async_create_task(self._request_state_with_retry())
                 
                 return True
                 
@@ -397,9 +405,37 @@ class DeermaMQTTClient:
                     self._websocket = None
                 return False
 
+    def _start_keepalive(self) -> None:
+        """Start the MQTT keepalive task (PINGREQ every 45s)."""
+        if self._ping_task and not self._ping_task.done():
+            return
+        self._ping_task = self.hass.async_create_task(self._keepalive_loop())
+
+    async def _keepalive_loop(self) -> None:
+        """Send PINGREQ regularly so AWS IoT does not drop the session."""
+        try:
+            while self.connected and self._websocket:
+                await asyncio.sleep(45)
+                if not self.connected or not self._websocket:
+                    break
+                await self._websocket.send(b"\xc0\x00")
+                _LOGGER.debug("已发送 MQTT PINGREQ")
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            _LOGGER.debug("MQTT keepalive 停止: %s", err)
+
     async def async_connect(self) -> bool:
         """Connect to MQTT broker (async version, compatible with previous version)."""
         return await self.connect()
+
+    async def _request_state_with_retry(self) -> None:
+        """Ask for the shadow state after subscriptions are really active."""
+        for delay in (1.5, 5, 10):
+            await asyncio.sleep(delay)
+            if not self.connected or not self._websocket:
+                return
+            await self._request_device_state()
 
     async def _request_device_state(self) -> None:
         """请求设备当前状态"""
@@ -419,12 +455,9 @@ class DeermaMQTTClient:
             return False
         
         try:
-            temp_mapping = {
-                "0": 0, "1": 1, "2": 2, "3": 3, "4": 4,
-                "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10
-            }
-            
-            target_temp = temp_mapping.get(temp_code, 0)
+            # SetTemp codes differ per model (old purifier 0-10, Frappuccino
+            # 199-205); the cloud expects the value mapping key unchanged.
+            target_temp = int(temp_code)
             
             # From WebSocket data analysis, the payload format should be simpler
             # Only include necessary fields
@@ -480,6 +513,28 @@ class DeermaMQTTClient:
             _LOGGER.error("设置出水量失败: %s", err)
             return False
 
+    async def async_set_flag(self, key: str, value: int) -> bool:
+        """通用开关下发（童锁/蜂鸣/冰块/冰水等布尔字段）。"""
+        if not await self._ensure_connected():
+            return False
+        try:
+            payload = {
+                "state": {
+                    "desired": {
+                        key: int(value),
+                        "CommandType": "app",
+                        "EnduserId": self.device_id,
+                    }
+                }
+            }
+            packet = self._build_mqtt_publish_packet(self.command_topic, payload, packet_id=6)
+            await self._websocket.send(packet)
+            _LOGGER.info("已发送开关指令: %s=%s", key, value)
+            return True
+        except Exception as err:
+            _LOGGER.error("下发开关指令失败 %s=%s: %s", key, value, err)
+            return False
+
     async def _ensure_connected(self) -> bool:
         """确保MQTT连接"""
         if not self.connected:
@@ -498,6 +553,9 @@ class DeermaMQTTClient:
         """断开MQTT连接"""
         self.connected = False
         self._listening = False
+        if self._ping_task and not self._ping_task.done():
+            self._ping_task.cancel()
+        self._ping_task = None
         
         if self._listen_task and not self._listen_task.done():
             try:

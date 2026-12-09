@@ -10,7 +10,16 @@ from typing import Any
 import aiohttp
 import requests
 
-from .const import API_BASE_URL, API_SESSION, API_CAPTCHA, API_DEVICE_LIST, API_DEVICE_STATUS, APP_ID
+from .const import (
+    API_BASE_URL,
+    API_SESSION,
+    API_CAPTCHA,
+    API_DEVICE_LIST,
+    API_DEVICE_DETAIL,
+    API_DEVICE_STATUS,
+    APP_ID,
+    DEFAULT_PRODUCT_TYPE,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -258,11 +267,16 @@ class DeermaAPIClient:
             _LOGGER.error("Error getting devices: %s", err)
             return []
 
-    async def get_device_status(self, device_id: str) -> dict[str, Any]:
-        """Get device status."""
+    async def get_device_detail(self, device_id: str) -> dict[str, Any]:
+        """Get device detail (product, model, firmware, nickname).
+
+        The legacy ``/api/app/device/status`` endpoint answers 20001 for every
+        device now, so the detail endpoint is the only reliable source for
+        model/series information.
+        """
         if not self.token:
             await self.login()
-        
+
         session = await self._get_session()
         headers = {
             "app_id": APP_ID,
@@ -270,28 +284,41 @@ class DeermaAPIClient:
             "authorization": f"Bearer {self.token}",
             "user-agent": "okhttp/4.12.0",
         }
-        
+
         try:
             async with session.get(
-                f"{API_BASE_URL}{API_DEVICE_STATUS}",
+                f"{API_BASE_URL}{API_DEVICE_DETAIL.format(device_id=device_id)}",
                 headers=headers,
-                params={"device_id": device_id},
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as response:
                 response.raise_for_status()
                 result = await response.json()
-                
                 if result.get("code") == 0 or result.get("success"):
-                    return result.get("data", {}) or result
-                else:
-                    _LOGGER.warning("Failed to get device status: %s", result.get("message"))
-                    return {}
+                    return result.get("data", {}) or {}
+                _LOGGER.debug("Failed to get device detail: %s", result.get("tip") or result.get("message"))
+                return {}
         except aiohttp.ClientError as err:
-            _LOGGER.error("Error getting device status: %s", err)
+            _LOGGER.debug("Error getting device detail: %s", err)
             return {}
 
-    async def get_water_data(self, device_id: str) -> dict[str, Any]:
-        """Get water usage data (total, daily, weekly, monthly)."""
+    async def get_device_status(self, device_id: str) -> dict[str, Any]:
+        """Get device status.
+
+        Live state comes from the AWS IoT shadow over MQTT; the REST status
+        endpoint was retired by the vendor. Keep this as a cheap no-op
+        fallback that returns the detail payload when available.
+        """
+        return await self.get_device_detail(device_id)
+
+    async def get_water_data(
+        self, device_id: str, product_type: str = DEFAULT_PRODUCT_TYPE
+    ) -> dict[str, Any]:
+        """Get water usage data (total, daily, weekly, monthly).
+
+        ``product_type`` follows the device category from the cloud
+        (WaterPurifier / WaterDispenser); the vendor accepts either value but
+        sending the real one keeps us aligned with future models.
+        """
         if not self.token:
             await self.login()
         
@@ -306,7 +333,7 @@ class DeermaAPIClient:
         try:
             # Get total water data
             async with session.get(
-                f"{API_BASE_URL}/api/app/devices/{device_id}/totalWater?product_type=WaterPurifier",
+                f"{API_BASE_URL}/api/app/devices/{device_id}/totalWater?product_type={product_type}",
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as total_response:
@@ -315,7 +342,7 @@ class DeermaAPIClient:
             
             # Get daily data
             async with session.get(
-                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type=WaterPurifier&period=day&s_type=water",
+                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type={product_type}&period=day&s_type=water",
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as daily_response:
@@ -324,7 +351,7 @@ class DeermaAPIClient:
             
             # Get weekly data
             async with session.get(
-                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type=WaterPurifier&period=week&s_type=water",
+                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type={product_type}&period=week&s_type=water",
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as weekly_response:
@@ -333,7 +360,7 @@ class DeermaAPIClient:
             
             # Get monthly data
             async with session.get(
-                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type=WaterPurifier&period=month&s_type=water",
+                f"{API_BASE_URL}/api/app/devices/{device_id}/water/?product_type={product_type}&period=month&s_type=water",
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as monthly_response:
