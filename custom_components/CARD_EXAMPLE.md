@@ -21,7 +21,7 @@ lovelace:
 
 卡片会从实体注册表里查找 `deerma_water` 平台的实体，并按唯一 ID 后缀自动关联：
 
-| 用途 | 实体后缀 |
+| 用途 | 实体名称（优先）/ 唯一ID后缀（兜底） |
 |---|---|
 | 总用水量 | `_total_water` |
 | 自来水 TDS | `_tap_water_tds` |
@@ -32,6 +32,8 @@ lovelace:
 | 出水量设置 | `_water_volume`（select） |
 | 一键55℃ | `_quick_55`（button） |
 | 冰块/冰水/童锁/蜂鸣 | `_icerefrigeratmode` / `_refrigerationmode` / `_lockkeyset` / `_touchbuzzerset`（switch） |
+
+> 说明：Lovelace 前端只下发精简注册表（`ei/pl/di/en`），没有 `unique_id`，所以卡片实际按实体名称匹配，后缀只在能拿到完整注册表时生效。
 
 账号下有多台设备时，在编辑器「设备」里选一台；留空则用第一台有总用水量传感器的设备。
 

@@ -56,55 +56,65 @@ class DeermaWaterCard extends HTMLElement {
 
   _registry() {
     const reg = (this._hass && this._hass.entities) || {};
-    // Lovelace exposes the lightweight display registry (ei/di/pl/un);
-    // tolerate the full registry shape too.
+    // Lovelace only ships the lightweight registry: ei/pl/di/en (no unique_id).
     return Object.values(reg)
-      .map((e) => ({
-        entity_id: e.entity_id || e.ei,
-        device_id: e.device_id || e.di,
-        platform: e.platform || e.pl,
-        unique_id: e.unique_id || e.un,
-        disabled: e.disabled_by || e.db,
-        hidden: e.hidden_by || e.hb,
-      }))
-      .filter((e) => e && e.platform === DEERMA_PLATFORM && !e.disabled && !e.hidden);
+      .map((e) => {
+        const entityId = e.entity_id || e.ei || '';
+        return {
+          entity_id: entityId,
+          domain: entityId.split('.')[0],
+          device_id: e.device_id || e.di,
+          platform: e.platform || e.pl,
+          unique_id: e.unique_id || e.un || '',
+          name: e.name || e.en || '',
+          disabled: e.disabled_by || e.db,
+          hidden: e.hidden_by || e.hb,
+        };
+      })
+      .filter((e) => e.entity_id && e.platform === DEERMA_PLATFORM && !e.disabled && !e.hidden);
   }
 
   _detectDevice() {
     if (this.config.device) return this.config.device;
     const ents = this._registry();
-    const total = ents.find((e) => (e.unique_id || '').endsWith('_total_water'));
+    const total = ents.find((e) => e.name === '总用水量');
     return (total || ents[0] || {}).device_id || null;
   }
 
   _resolveEntities() {
     const device = this._detectDevice();
     const ents = this._registry().filter((e) => !device || e.device_id === device);
-    const pick = (suffix, domain) => {
+    const pick = (names, domain, suffix) => {
+      for (const name of names) {
+        const hit = ents.find((e) => e.domain === domain && e.name === name);
+        if (hit) return hit.entity_id;
+      }
+      // 只在拿到完整注册表（含 unique_id）时作为兜底
       const hit = ents.find(
-        (e) =>
-          (!domain || e.entity_id.startsWith(domain + '.')) &&
-          (e.unique_id || '').endsWith(suffix)
+        (e) => e.domain === domain && suffix && e.unique_id && e.unique_id.endsWith(suffix)
       );
       return hit ? hit.entity_id : '';
     };
     const override = this.config.entities || {};
     return {
       device_id: device,
-      total_water: override.total_water || pick('_total_water', 'sensor'),
-      tap_water_tds: override.tap_water_tds || pick('_tap_water_tds', 'sensor'),
-      purified_tds: override.purified_tds || pick('_purified_tds', 'sensor'),
-      aqp_filter_life: override.aqp_filter_life || pick('_aqp_filter_life', 'sensor'),
+      total_water: override.total_water || pick(['总用水量'], 'sensor', '_total_water'),
+      tap_water_tds: override.tap_water_tds || pick(['自来水TDS'], 'sensor', '_tap_water_tds'),
+      purified_tds: override.purified_tds || pick(['净水TDS'], 'sensor', '_purified_tds'),
+      aqp_filter_life:
+        override.aqp_filter_life || pick(['AQP滤芯寿命'], 'sensor', '_aqp_filter_life'),
       pc5in1_filter_life:
-        override.pc5in1_filter_life || pick('_pc5in1_filter_life', 'sensor'),
-      status: override.status || pick('_status', 'sensor'),
-      temperature: pick('_temperature', 'select'),
-      water_volume: pick('_water_volume', 'select'),
-      quick55: pick('_quick_55', 'button'),
-      ice_cube: pick('_icerefrigeratmode', 'switch'),
-      ice_water: pick('_refrigerationmode', 'switch'),
-      lock: pick('_lockkeyset', 'switch'),
-      buzzer: pick('_touchbuzzerset', 'switch'),
+        override.pc5in1_filter_life ||
+        pick(['PC5IN1滤芯寿命'], 'sensor', '_pc5in1_filter_life'),
+      status: override.status || pick(['设备状态'], 'sensor', '_status'),
+      error_code: pick(['故障码'], 'sensor', '_error_code'),
+      temperature: pick(['水温设置'], 'select', '_temperature'),
+      water_volume: pick(['出水量设置'], 'select', '_water_volume'),
+      quick55: pick(['一键55度'], 'button', '_quick_55'),
+      ice_cube: pick(['冰块功能'], 'switch', '_icerefrigeratmode'),
+      ice_water: pick(['冰水功能'], 'switch', '_refrigerationmode'),
+      lock: pick(['童锁键'], 'switch', '_lockkeyset'),
+      buzzer: pick(['蜂鸣声'], 'switch', '_touchbuzzerset'),
     };
   }
 
