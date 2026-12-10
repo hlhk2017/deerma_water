@@ -723,7 +723,7 @@ class DeermaWaterCardEditor extends HTMLElement {
       </div>
     `;
     const selector = this.querySelector('#cfg-device');
-    if (selector) selector.selector = { device: {} };
+    if (selector) selector.selector = { device: { integration: 'deerma_water' } };
     this.querySelectorAll('ha-entity-picker').forEach((el) => {
       el.includeDomains = ['sensor'];
       if (this._hass) el.hass = this._hass;
