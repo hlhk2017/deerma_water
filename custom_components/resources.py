@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import inspect
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +14,7 @@ from homeassistant.loader import async_get_integration
 
 _LOGGER = logging.getLogger(__name__)
 
-RESOURCE_URL = "/local/deerma-water-card.js"
+RESOURCE_URL = "/deerma-water-card.js"
 RESOURCE_TYPE = "module"
 
 
@@ -58,13 +60,24 @@ async def async_register_resources(hass: HomeAssistant) -> bool:
             return False
 
         # Check if resource already exists
-        # Use local URL for custom components
-        resource_url = "/deerma-water-card.js"
+        # Use the integration-served URL with an mtime cache-buster so a card
+        # update is picked up without waiting out the 1h Cache-Control.
+        base_url = "/deerma-water-card.js"
+        try:
+            version = int(frontend_path.stat().st_mtime)
+        except OSError:
+            version = int(time.time())
+        resource_url = f"{base_url}?v={version}"
         
         # Try to find existing resource
         try:
-            if hasattr(resources, "async_items"):
-                existing_resources = await resources.async_items()
+            if hasattr(resources, "async_load") and not getattr(resources, "loaded", True):
+                await resources.async_load()
+            items_attr = getattr(resources, "async_items", None)
+            if items_attr is not None:
+                existing_resources = items_attr() if callable(items_attr) else items_attr
+                if inspect.isawaitable(existing_resources):
+                    existing_resources = await existing_resources
             elif hasattr(resources, "items"):
                 existing_resources = resources.items()
             else:
@@ -72,10 +85,24 @@ async def async_register_resources(hass: HomeAssistant) -> bool:
         except Exception:
             existing_resources = []
             
-        for resource in existing_resources:
-            if isinstance(resource, dict) and resource.get("url") == resource_url:
-                _LOGGER.debug("Resource already registered: %s", resource_url)
-                return True
+        matches = [
+            r for r in existing_resources
+            if isinstance(r, dict) and str(r.get("url", "")).split("?")[0] == base_url
+        ]
+        if matches:
+            keep = matches[0]
+            if isinstance(resources, ResourceStorageCollection) and keep.get("id"):
+                if keep.get("url") != resource_url:
+                    await resources.async_update_item(
+                        keep["id"], {"res_type": RESOURCE_TYPE, "url": resource_url}
+                    )
+                    _LOGGER.info("Updated Lovelace resource: %s", resource_url)
+                # 清理历史重复注册，避免同一模块被加载多次
+                for extra in matches[1:]:
+                    if extra.get("id"):
+                        await resources.async_delete_item(extra["id"])
+                        _LOGGER.info("Removed duplicate Lovelace resource: %s", extra.get("url"))
+            return True
 
         # Register the resource
         try:

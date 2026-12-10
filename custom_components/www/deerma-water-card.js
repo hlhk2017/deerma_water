@@ -1,13 +1,41 @@
 class DeermaWaterCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement('deerma-water-card-editor');
+  }
+
+  static getStubConfig(hass) {
+    const find = (name) => {
+      if (!hass || !hass.states) return '';
+      const hit = Object.entries(hass.states).find(([id, st]) =>
+        id.startsWith('sensor.') &&
+        (st.attributes && st.attributes.friendly_name || '').includes(name));
+      return hit ? hit[0] : '';
+    };
+    return {
+      title: '飞利浦水健康',
+      price_per_liter: 0.1,
+      entities: {
+        total_water: find('总用水量'),
+        tap_water_tds: find('自来水TDS'),
+        purified_tds: find('净水TDS'),
+        aqp_filter_life: find('AQP滤芯寿命'),
+        pc5in1_filter_life: find('PC5IN1滤芯寿命'),
+      },
+    };
+  }
+
   setConfig(config) {
     this.config = config;
     if (!this.content) {
       const card = document.createElement('ha-card');
-      card.header = this.config.title || '飞利浦水健康';
       this.content = document.createElement('div');
       this.content.style.padding = '16px';
       card.appendChild(this.content);
       this.appendChild(card);
+      this._card = card;
+    }
+    if (this._card) {
+      this._card.header = this.config.title || '飞利浦水健康';
     }
     this.updateCard();
   }
@@ -49,9 +77,9 @@ class DeermaWaterCard extends HTMLElement {
     
     // 获取用水数据
     const waterData = getAttr(entities.total_water, 'water_data') || {};
-    const dailyData = waterData.daily || [];
-    const weeklyData = waterData.weekly || [];
-    const monthlyData = waterData.monthly || [];
+    const dailyData = waterData.daily || getAttr(entities.total_water, 'daily_data') || [];
+    const weeklyData = waterData.weekly || getAttr(entities.total_water, 'weekly_data') || [];
+    const monthlyData = waterData.monthly || getAttr(entities.total_water, 'monthly_data') || [];
     const totalData = waterData.total || {};
 
     // 计算今日、本月、上月、本年用水
@@ -424,4 +452,113 @@ class DeermaWaterCard extends HTMLElement {
   }
 }
 
-customElements.define('deerma-water-card', DeermaWaterCard);
+
+class DeermaWaterCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this._built = false;
+    this._config = {};
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) this._build();
+    this.querySelectorAll('ha-entity-picker').forEach((el) => { el.hass = hass; });
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (!this._built) this._build();
+    this._sync();
+  }
+
+  connectedCallback() {
+    if (!this._built) this._build();
+  }
+
+  _build() {
+    if (this._built) return;
+    this._built = true;
+    this.innerHTML = `
+      <style>
+        .deerma-editor { display: flex; flex-direction: column; gap: 16px; padding: 4px; }
+        .deerma-editor ha-textfield { display: block; width: 100%; }
+        .deerma-editor .section-title { font-size: 14px; font-weight: 500; color: var(--secondary-text-color); margin-top: 8px; }
+      </style>
+      <div class="deerma-editor">
+        <ha-textfield id="cfg-title" label="标题"></ha-textfield>
+        <ha-textfield id="cfg-price" label="水价（元/升）" type="number" step="0.01"></ha-textfield>
+        <div class="section-title">实体</div>
+        <ha-entity-picker id="ent-total" label="总用水量传感器"></ha-entity-picker>
+        <ha-entity-picker id="ent-tap" label="自来水 TDS 传感器"></ha-entity-picker>
+        <ha-entity-picker id="ent-purified" label="净水 TDS 传感器"></ha-entity-picker>
+        <ha-entity-picker id="ent-aqp" label="AQP 滤芯寿命传感器"></ha-entity-picker>
+        <ha-entity-picker id="ent-pc5" label="PC5IN1 滤芯寿命传感器"></ha-entity-picker>
+      </div>
+    `;
+    this.querySelectorAll('ha-entity-picker').forEach((el) => {
+      el.includeDomains = ['sensor'];
+      if (this._hass) el.hass = this._hass;
+    });
+    this.querySelectorAll('ha-textfield, ha-entity-picker').forEach((el) => {
+      el.addEventListener('value-changed', () => this._changed());
+      el.addEventListener('change', () => this._changed());
+    });
+    this._sync();
+  }
+
+  _value(id) {
+    const el = this.querySelector('#' + id);
+    return el ? (el.value || '') : '';
+  }
+
+  _sync() {
+    if (!this._config) return;
+    const entities = this._config.entities || {};
+    const set = (id, val) => {
+      const el = this.querySelector('#' + id);
+      if (el) el.value = val === undefined || val === null ? '' : String(val);
+    };
+    set('cfg-title', this._config.title);
+    set('cfg-price', this._config.price_per_liter);
+    set('ent-total', entities.total_water);
+    set('ent-tap', entities.tap_water_tds);
+    set('ent-purified', entities.purified_tds);
+    set('ent-aqp', entities.aqp_filter_life);
+    set('ent-pc5', entities.pc5in1_filter_life);
+  }
+
+  _changed() {
+    const price = parseFloat(this._value('cfg-price'));
+    const config = {
+      ...this._config,
+      title: this._value('cfg-title'),
+      price_per_liter: isNaN(price) ? 0.1 : price,
+      entities: {
+        total_water: this._value('ent-total'),
+        tap_water_tds: this._value('ent-tap'),
+        purified_tds: this._value('ent-purified'),
+        aqp_filter_life: this._value('ent-aqp'),
+        pc5in1_filter_life: this._value('ent-pc5'),
+      },
+    };
+    this._config = config;
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+}
+
+if (!customElements.get('deerma-water-card-editor')) {
+  customElements.define('deerma-water-card-editor', DeermaWaterCardEditor);
+}
+
+if (!customElements.get('deerma-water-card')) {
+  customElements.define('deerma-water-card', DeermaWaterCard);
+}

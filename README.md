@@ -249,6 +249,12 @@ MIT License
 
 ## 更新记录
 
+> v1.3.0（2026-12-10）卡片可视化配置
+> - Lovelace 卡片支持界面配置（`getConfigElement` / `getStubConfig`）：标题、水价、五类实体都用选择器配置，不再手写 YAML。
+> - 新增卡片时自动按实体中文名匹配当前设备的传感器。
+> - 修正卡片读取用水历史属性（改为 `daily_data`/`weekly_data`/`monthly_data`，兼容旧的 `water_data`）。
+> - 修改标题后卡片表头即时更新。
+
 > v1.2.0（2026-12-10）新增开关控制
 > - 新增 `switch` 平台：冰水功能（`RefrigerationMode`）、童锁键（`LockKeySet`）、蜂鸣声（`TouchBuzzerSet`）、冰块功能（`IceRefrigeratMode`）。
 > - 冰块/冰水模式与官方 App 行为一致：只支持云端开启；关闭需在机器面板操作（下发 0 设备不执行），HA 中会明确报错而不是假装成功。
