@@ -17,6 +17,53 @@ lovelace:
 
 然后重启 Home Assistant。
 
+## 自动识别（默认）
+
+卡片会从实体注册表里查找 `deerma_water` 平台的实体，并按唯一 ID 后缀自动关联：
+
+| 用途 | 实体后缀 |
+|---|---|
+| 总用水量 | `_total_water` |
+| 自来水 TDS | `_tap_water_tds` |
+| 净水 TDS | `_purified_tds` |
+| AQP 滤芯 | `_aqp_filter_life` |
+| PC5IN1 滤芯 | `_pc5in1_filter_life` |
+| 水温设置 | `_temperature`（select） |
+| 出水量设置 | `_water_volume`（select） |
+| 一键55℃ | `_quick_55`（button） |
+| 冰块/冰水/童锁/蜂鸣 | `_icerefrigeratmode` / `_refrigerationmode` / `_lockkeyset` / `_touchbuzzerset`（switch） |
+
+账号下有多台设备时，在编辑器「设备」里选一台；留空则用第一台有总用水量传感器的设备。
+
+## 显示项与快捷控制
+
+编辑器里的「显示项」勾选控制以下区块：控制面板、用水统计、TDS、滤芯寿命、用水日历、费用。关闭的区块不渲染。
+
+控制面板：
+
+- 水温 / 出水量：读取 select 实体的 `options` 渲染为胶囊按钮，点击调用 `select.select_option`；
+- 童锁 / 蜂鸣：点击调用 `switch.toggle`；
+- 冰块 / 冰水：运行中显示状态，未运行时只提供「开启」（与官方 App 一致，关闭需在机器面板操作）；
+- 一键55℃：调用 `button.press`。
+
+## YAML 配置参考
+
+```yaml
+type: custom:deerma-water-card
+title: 飞利浦水健康
+price_per_liter: 0.1
+# device: 76399b0c129da446595c5dabc2e99346   # 可选，留空自动识别
+show:
+  controls: true
+  stats: true
+  tds: true
+  filters: true
+  calendar: true
+  cost: true
+# entities:                                    # 可选，高级覆盖
+#   total_water: sensor.xxx_total_water
+```
+
 ## 可视化配置（推荐）
 
 新版卡片支持 Lovelace 界面编辑器，不需要手写 YAML：
